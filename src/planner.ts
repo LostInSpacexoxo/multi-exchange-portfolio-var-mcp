@@ -67,7 +67,9 @@ export function planDeriskHedge(input: z.input<typeof planInput>) {
   const orders = [];
   function trade(p: Position, delta: number, reduce: boolean) {
     const order = rounded(p, delta, reduce);
-    p.quantity += Math.sign(delta) * order.quantity;
+    p.quantity = new Decimal(p.quantity)
+      .plus(Math.sign(delta) * order.quantity)
+      .toNumber();
     return { order, preview: orderPreview(order) };
   }
   if (hedge) {
@@ -89,7 +91,8 @@ export function planDeriskHedge(input: z.input<typeof planInput>) {
       .sort((a, b) => b.varUsd - a.varUsd)
       .slice(0, topN)) {
       const p = book[index];
-      orders.push(trade(p, -p.quantity * fraction, true));
+      const delta = new Decimal(-p.quantity).mul(fraction).toNumber();
+      orders.push(trade(p, delta, true));
     }
   }
   const after = estimate();
