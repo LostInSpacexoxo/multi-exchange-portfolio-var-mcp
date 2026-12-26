@@ -30,6 +30,23 @@ const price = "50000";
 const bars = times.map((t) => [t, price, price, price, price, "1", "1", "1"]);
 const meta = { universe: [{ name: "BTC", szDecimals: 5 }] };
 const responses = {
+  "/api/v4/spot/orders/123": { id: "123", status: "cancelled" },
+  "/api/v1/hf/orders/sync/123": { code: "200000", data: { orderId: "123" } },
+  "/api/v3/brokerage/orders/batch_cancel": {
+    results: [{ success: true, order_id: "123" }],
+  },
+  "/0/private/CancelOrder": { error: [], result: { count: 1 } },
+  "/v1/order/orders/123/submitcancel": { status: "ok", data: "123" },
+  "/v5/order/cancel": { retCode: 0, result: { orderId: "123" } },
+  "/api/v5/trade/cancel-order": {
+    code: "0",
+    msg: "",
+    data: [{ sCode: "0", ordId: "123" }],
+  },
+  "/api/v2/spot/trade/cancel-order": {
+    code: "00000",
+    data: { orderId: "123" },
+  },
   "/api/v4/spot/candlesticks": times.map((t) => [
     t / 1000,
     "1",
@@ -189,6 +206,14 @@ async function mock(req) {
       body,
       searchParams,
     });
+  if (pathname === "/exchange" && body.action.type === "cancel")
+    return [
+      200,
+      {
+        status: "ok",
+        response: { type: "cancel", data: { statuses: ["success"] } },
+      },
+    ];
   if (pathname === "/exchange")
     return [
       200,
@@ -235,9 +260,8 @@ for (const { exchange, requiredEnv } of venues)
       process.env.HYPERLIQUID_PRIVATE_KEY =
         "0x" + randomBytes(32).toString("hex");
     captured.length = 0;
-    const result = await new GuardedExecutor(options()).submit(
-      request(exchange),
-    );
+    const ex = new GuardedExecutor(options());
+    const result = await ex.submit(request(exchange));
     assert.equal(result.orderId, "123");
     const { headers: h, body: b, searchParams: q } = captured.at(-1);
     switch (exchange) {
@@ -290,8 +314,18 @@ for (const { exchange, requiredEnv } of venues)
         assert.equal(h["x-channel-api-code"], "hbnni");
         break;
     }
+    const cancel = { journalId: result.journalId, confirmLive: true };
+    const canceled = await ex.cancel(cancel);
+    assert.equal(canceled.orderId, result.orderId);
+    assert.equal(canceled.dryRun, false);
+    await assert.rejects(ex.cancel(cancel), /owned/);
   });
+function mockBinanceAccount() {
+  process.env.BINANCE_API_KEY = randomUUID();
+  process.env.BINANCE_API_SECRET = randomUUID();
+}
 test("daily and open caps survive restart, concurrent submits reserve before sending", async () => {
+  mockBinanceAccount();
   const opts = options({ openOrders: 1, dayUsd: 750 });
   const ex = new GuardedExecutor(opts);
   const { journalId } = await ex.submit(request());
@@ -325,6 +359,7 @@ test("daily and open caps survive restart, concurrent submits reserve before sen
   );
 });
 test("current price caps low limit sell, missing venue id retains reservation", async () => {
+  mockBinanceAccount();
   const ex = new GuardedExecutor(options({ openOrders: 1 }));
   const low = request();
   low.order.price = 1;
@@ -339,4 +374,22 @@ test("current price caps low limit sell, missing venue id retains reservation", 
     responses[path] = original;
   }
   await assert.rejects(ex.submit(request()), /Open order/);
+});
+test("immediate fill is recorded without consuming an open slot", async () => {
+  mockBinanceAccount();
+  const ex = new GuardedExecutor(options({ openOrders: 1 }));
+  const path = "/api/v3/order";
+  const original = responses[path];
+  responses[path] = { orderId: 123, status: "FILLED" };
+  try {
+    const filled = await ex.submit(request());
+    assert.equal(filled.state, "filled");
+    await assert.rejects(
+      ex.cancel({ journalId: filled.journalId, confirmLive: true }),
+      /owned/,
+    );
+  } finally {
+    responses[path] = original;
+  }
+  assert.equal((await ex.submit(request())).state, "open");
 });

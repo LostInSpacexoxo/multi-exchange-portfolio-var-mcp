@@ -168,14 +168,17 @@ export function credentials(exchange: Exchange) {
   return { apiKey, apiSecret, extra };
 }
 type Keys = ReturnType<typeof credentials>;
-function accepted(value: unknown) {
+function accepted(value: unknown, filled = false) {
   if (typeof value === "number" && !Number.isSafeInteger(value)) throw Error();
   if (
     (typeof value !== "string" && typeof value !== "number") ||
     !/^[a-zA-Z0-9_-]{1,128}$/.test(String(value))
   )
     throw Error();
-  return String(value);
+  return {
+    orderId: String(value),
+    state: filled ? ("filled" as const) : ("open" as const),
+  };
 }
 function check(success: unknown) {
   if (!success) throw Error();
@@ -184,10 +187,10 @@ export async function place(o: Order, { apiKey, apiSecret, extra }: Keys) {
   const req = orderPreview(o);
   const auth = { apiKey, apiSecret };
   switch (req.exchange) {
-    case "gateio":
-      return accepted(
-        (await new sdk.Gate(auth, network).submitSpotOrder(req.params)).id,
-      );
+    case "gateio": {
+      const r = await new sdk.Gate(auth, network).submitSpotOrder(req.params);
+      return accepted(r.id, r.status === "closed");
+    }
     case "kucoin":
       return accepted(
         (
@@ -210,7 +213,9 @@ export async function place(o: Order, { apiKey, apiSecret, extra }: Keys) {
       if (r.status !== "ok") throw Error();
       const s = r.response.data.statuses[0];
       if ("error" in s) throw Error();
-      return accepted("resting" in s ? s.resting.oid : s.filled.oid);
+      return "resting" in s
+        ? accepted(s.resting.oid)
+        : accepted(s.filled.oid, true);
     }
     case "kraken":
       return accepted(
@@ -226,15 +231,13 @@ export async function place(o: Order, { apiKey, apiSecret, extra }: Keys) {
           })
         ).data,
       );
-    case "binance":
-      return accepted(
-        (
-          await new sdk.Binance(
-            { api_key: apiKey, api_secret: apiSecret, disableTimeSync: true },
-            network,
-          ).submitNewOrder(req.params)
-        ).orderId,
-      );
+    case "binance": {
+      const r = await new sdk.Binance(
+        { api_key: apiKey, api_secret: apiSecret, disableTimeSync: true },
+        network,
+      ).submitNewOrder(req.params);
+      return accepted(r.orderId, r.status === "FILLED");
+    }
     case "bybit": {
       const r = await new sdk.Bybit(
         { key: apiKey, secret: apiSecret },
@@ -268,6 +271,8 @@ export async function revoke(
   { apiKey, apiSecret, extra }: Keys,
 ) {
   const auth = { apiKey, apiSecret };
+  if (exchange === "hyperliquid" || exchange === "binance")
+    check(Number.isSafeInteger(Number(id)) && String(Number(id)) === id);
   switch (exchange) {
     case "gateio":
       check(
@@ -304,12 +309,14 @@ export async function revoke(
       check(r.status === "ok" && r.response.data.statuses[0] === "success");
       break;
     }
-    case "kraken":
-      check(
-        (await new sdk.Kraken(auth, network).cancelOrder({ txid: id })).result
-          .count === 1,
-      );
+    case "kraken": {
+      const { result } = await new sdk.Kraken(auth, network).cancelOrder({
+        txid: id,
+      });
+      check(result.count === 1);
+      if (result.pending) return "cancel_requested";
       break;
+    }
     case "htx":
       check(
         String(
@@ -355,4 +362,8 @@ export async function revoke(
       break;
     }
   }
+  // These APIs acknowledge receipt before final cancellation.
+  return ["bybit", "okx", "bitget", "htx", "coinbase"].includes(exchange)
+    ? "cancel_requested"
+    : "canceled";
 }

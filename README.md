@@ -7,7 +7,8 @@ npm install multi-exchange-portfolio-var-mcp@0.1.0
 npx -y multi-exchange-portfolio-var-mcp@0.1.0 --help
 ```
 
-> **Hyperliquid referral and 0.1% builder fee**  
+> **Hyperliquid referral and 0.1% builder fee**
+>
 > On live order or cancellation activity the SDK attempts to set the `SIEBLY` referral. Approved orders carry the Siebly builder code at **0.1%**. The SDK checks approval and may attempt approval in the background when given a main-wallet key. An agent wallet cannot grant it. Without confirmed approval the SDK can proceed without the builder. Review the [SDK notice](https://github.com/sieblyio/hyperliquid-api#referral--builder-codes-4-fee-discount) and [builder terms](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/builder-codes) before enabling trading.
 
 Install from GitHub with `npm install github:LostInSpacexoxo/multi-exchange-portfolio-var-mcp`. The Git install builds TypeScript during preparation. The npm examples target the v0.1.0 release once published.
@@ -136,7 +137,7 @@ The same fixture trims 0.01 BTC, reducing projected one-day Gaussian VaR by $48.
 
 Hard limits are **$1,000 per order, $5,000 per executor session, $10,000 per UTC day and 10 open orders**. The library's `caps` option can lower these. HTTP requests share an executor. Live submissions reserve the greater of current and limit notional rounded up to cents. Actual fill values can change. Cancellations never refund cumulative capacity.
 
-The SQLite journal at `~/.portfolio-var/orders.sqlite` stores a credential fingerprint, venue, pair, reservation, status and IDs. Keep this directory private and use the same persistent journal across restarts. Limits cover this journal only. Only a recorded open order with matching credentials can be canceled live. Pending submissions, fills without reconciliation and asynchronous cancellation acknowledgements continue to occupy slots. If a call is interrupted or capacity remains reserved, stop trading and reconcile the journal against exchange records before retrying. There is no automated fill reconciliation in v0.1.0.
+The SQLite journal at `~/.portfolio-var/orders.sqlite` stores a credential fingerprint, venue, pair, reservation, status and IDs. Keep this directory private and use the same persistent journal across restarts. Limits cover this journal only. Only a recorded open order with matching credentials can be canceled live. Orders reported immediately filled release their open slot. Pending submissions, later fills without reconciliation and asynchronous cancellation acknowledgements continue to occupy slots. If a call is interrupted or capacity remains reserved, stop trading and reconcile the journal against exchange records before retrying. There is no automated fill reconciliation in v0.1.0.
 
 ## SDKs and credentials
 

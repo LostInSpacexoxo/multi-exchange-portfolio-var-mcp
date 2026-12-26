@@ -84,7 +84,7 @@ BEGIN IMMEDIATE`);
           `SELECT
 COALESCE(SUM(cents) FILTER (WHERE session=?),0) AS session,
 COALESCE(SUM(cents) FILTER (WHERE day=?),0) AS daily,
-COUNT(*) FILTER (WHERE state!='canceled') AS active FROM orders`,
+COUNT(*) FILTER (WHERE state NOT IN ('canceled','filled')) AS active FROM orders`,
         )
         .get(this.session, day) as Record<string, number>;
       if (totals.session + amount > this.caps.sessionUsd * 100)
@@ -136,13 +136,19 @@ COUNT(*) FILTER (WHERE state!='canceled') AS active FROM orders`,
     const journalId = randomUUID();
     this.reserve(journalId, o.exchange, symbol(o), account(keys), amount);
     try {
-      const orderId = await place(o, keys);
+      const { orderId, state } = await place(o, keys);
       this.transaction((db) =>
         db
-          .prepare("UPDATE orders SET state='open',venue_id=? WHERE id=?")
-          .run(orderId, journalId),
+          .prepare("UPDATE orders SET state=?,venue_id=? WHERE id=?")
+          .run(state, orderId, journalId),
       );
-      return { dryRun: false, journalId, orderId, notionalUsd: amount / 100 };
+      return {
+        dryRun: false,
+        journalId,
+        orderId,
+        state,
+        notionalUsd: amount / 100,
+      };
     } catch {
       throw new InputError(
         "Submission unconfirmed. Reconcile reservation " +
@@ -180,18 +186,12 @@ COUNT(*) FILTER (WHERE state!='canceled') AS active FROM orders`,
     };
     if (!keys) return { dryRun: true, ...summary };
     try {
-      await revoke(
+      const state = await revoke(
         row.venue as Exchange,
         summary.symbol,
         summary.orderId,
         keys,
       );
-      // Some venues only acknowledge receipt. Keep those slots reserved for reconciliation.
-      const state = ["bybit", "okx", "bitget", "htx", "coinbase"].includes(
-        summary.exchange,
-      )
-        ? "cancel_requested"
-        : "canceled";
       this.transaction((db) =>
         db
           .prepare("UPDATE orders SET state=? WHERE id=?")
