@@ -31,7 +31,7 @@
     "test": "npm run build && node --test test/*.test.mjs",
     "test:live": "node scripts/live.mjs",
     "verify:package": "npm run build && node scripts/verify.mjs",
-    "prepack": "npm run build"
+    "prepare": "npm run build"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
