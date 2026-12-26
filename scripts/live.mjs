@@ -10,24 +10,35 @@ const { fetchPortfolioMarketReturns, venues } =
 const { call, withClient } = await import("../test/client.mjs");
 for (const v of venues)
   for (const key of v.requiredEnv) delete process.env[key];
-const args = {
-  markets: venues.map((v) => ({ exchange: v.exchange, asset: "BTC" })),
-  days: 7,
-};
-function check(data) {
-  assert.equal(data.fixture, false);
-  assert.equal(data.series.length, 10);
-  for (const [i, s] of data.series.entries()) {
-    assert.equal(s.exchange, venues[i].exchange);
-    assert.ok(s.price > 0);
-    assert.equal(s.candles.length, 8);
-    assert.equal(s.returns.length, 7);
-    assert.ok([...s.returns, ...s.logReturns].every(Number.isFinite));
+assert.equal(venues.length, 10);
+const failures = [];
+async function check(mode, read) {
+  for (const { exchange } of venues) {
+    try {
+      const data = await read({
+        markets: [{ exchange, asset: "BTC" }],
+        days: 7,
+      });
+      assert.equal(data.fixture, false);
+      const [s] = data.series;
+      assert.equal(s.exchange, exchange);
+      assert.ok(s.price > 0);
+      assert.equal(s.candles.length, 8);
+      assert.equal(s.returns.length, 7);
+      assert.equal(s.logReturns.length, 7);
+      assert.ok([...s.returns, ...s.logReturns].every(Number.isFinite));
+      console.log(mode, exchange, "passed");
+    } catch {
+      failures.push(mode + " " + exchange);
+    }
   }
 }
-check(await fetchPortfolioMarketReturns(args));
-for (const mode of ["stdio", "http"])
-  await withClient(mode, async (client) =>
-    check(await call(client, "fetch_portfolio_market_returns", args)),
+await check("ESM", fetchPortfolioMarketReturns);
+for (const mode of ["stdio", "http"]) {
+  await withClient(mode, (client) =>
+    check(mode, (args) => call(client, "fetch_portfolio_market_returns", args)),
   );
+}
+if (failures.length)
+  throw Error("Public market data checks failed for " + failures.join(", "));
 console.log("Public data verified on all ten venues via ESM, stdio and HTTP.");
